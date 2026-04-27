@@ -34,22 +34,6 @@ def load_source_tables(file_path_str: str) -> dict[str, pd.DataFrame]:
     }
 
 
-def _assign_customer_segments(customer_sales: pd.DataFrame) -> pd.DataFrame:
-    segmented = customer_sales.copy()
-
-    try:
-        ranked_sales = segmented["customer_total_sales"].rank(method="first")
-        segmented["CustomerSegment"] = pd.qcut(
-            ranked_sales,
-            q=3,
-            labels=["Bajo", "Medio", "Alto"]
-        )
-    except ValueError:
-        segmented["CustomerSegment"] = "Medio"
-
-    return segmented
-
-
 def build_analytical_dataset(tables: dict[str, pd.DataFrame]) -> pd.DataFrame:
     customers = tables["Customers"].copy()
     products = tables["Products"].copy()
@@ -100,7 +84,12 @@ def build_analytical_dataset(tables: dict[str, pd.DataFrame]) -> pd.DataFrame:
         .rename(columns={"net_sales": "customer_total_sales"})
     )
 
-    customer_sales = _assign_customer_segments(customer_sales)
+    ranked_sales = customer_sales["customer_total_sales"].rank(method="first")
+    customer_sales["CustomerSegment"] = pd.qcut(
+        ranked_sales,
+        q=3,
+        labels=["Bajo", "Medio", "Alto"]
+    )
 
     analytical_df = analytical_df.merge(
         customer_sales[["CustomerID", "CustomerSegment"]],
@@ -119,6 +108,8 @@ def get_filter_options(df: pd.DataFrame) -> dict:
         key=lambda x: segment_order.get(x, 99)
     )
 
+    gender_map = {"M": "Masculino", "F": "Femenino"}
+    
     genders = sorted(df["Gender"].dropna().astype(str).unique().tolist())
 
     return {
@@ -126,10 +117,11 @@ def get_filter_options(df: pd.DataFrame) -> dict:
         "max_date": df["TransactionDate"].max().date(),
         "regions": sorted(df["StoreRegion"].dropna().astype(str).unique().tolist()),
         "categories": sorted(df["Category"].dropna().astype(str).unique().tolist()),
+        "subcategories": sorted(df["SubCategory"].dropna().astype(str).unique().tolist()),
         "payment_methods": sorted(df["PaymentMethod"].dropna().astype(str).unique().tolist()),
         "customer_segments": customer_segments,
         "genders": genders,
-        "gender_map": {"M": "Masculino", "F": "Femenino"},
+        "gender_map": gender_map,
     }
 
 
@@ -150,6 +142,9 @@ def apply_dashboard_filters(df: pd.DataFrame, filters: dict) -> pd.DataFrame:
 
     if filters["categories"]:
         filtered_df = filtered_df[filtered_df["Category"].isin(filters["categories"])]
+
+    if filters.get("subcategories"):
+        filtered_df = filtered_df[filtered_df["SubCategory"].isin(filters["subcategories"])]
 
     if filters["payment_methods"]:
         filtered_df = filtered_df[filtered_df["PaymentMethod"].isin(filters["payment_methods"])]
@@ -173,6 +168,9 @@ def get_active_filters_summary(filters: dict, gender_map: dict) -> list[str]:
 
     if filters["categories"]:
         active_filters.append("Categorías: " + ", ".join(filters["categories"]))
+
+    if filters.get("subcategories"):
+        active_filters.append("Subcategorías: " + ", ".join(filters["subcategories"]))
 
     if filters["payment_methods"]:
         active_filters.append("Métodos de pago: " + ", ".join(filters["payment_methods"]))
@@ -379,77 +377,3 @@ def get_quality_summary(df: pd.DataFrame) -> pd.DataFrame:
 def get_numeric_summary(df: pd.DataFrame) -> pd.DataFrame:
     numeric_summary = df.select_dtypes(include="number").describe().T.reset_index()
     return numeric_summary.rename(columns={"index": "columna"})
-
-
-def build_dashboard_context_bundle(df: pd.DataFrame, active_filters: list[str], top_n: int) -> dict:
-    metrics = get_executive_metrics(df)
-    category_sales = get_sales_by_category(df).head(min(top_n, 5))
-    region_profit = get_profit_by_region(df).head(min(top_n, 5))
-    product_summary = get_product_summary(df).head(min(top_n, 5))
-    customer_summary = get_customer_summary(df).head(min(top_n, 5))
-
-    date_min = df["TransactionDate"].min().date()
-    date_max = df["TransactionDate"].max().date()
-
-    filters_text = " | ".join(active_filters) if active_filters else "Sin filtros específicos"
-
-    category_lines = [
-        f"- {row['Category']}: ventas netas {row['net_sales']:.2f}"
-        for _, row in category_sales.iterrows()
-    ]
-
-    region_lines = [
-        f"- {row['StoreRegion']}: utilidad {row['profit']:.2f}"
-        for _, row in region_profit.iterrows()
-    ]
-
-    product_lines = [
-        f"- {row['ProductName']}: ventas netas {row['net_sales']:.2f}, utilidad {row['profit']:.2f}"
-        for _, row in product_summary.iterrows()
-    ]
-
-    customer_label = "CustomerFullName" if "CustomerFullName" in customer_summary.columns else "CustomerID"
-    customer_lines = [
-        f"- {row[customer_label]}: ventas netas {row['net_sales']:.2f}, transacciones {int(row['transactions'])}"
-        for _, row in customer_summary.iterrows()
-    ]
-
-    context_text = f"""
-CONTEXTO DEL DASHBOARD FILTRADO
-Rango visible: {date_min} a {date_max}
-Filtros activos: {filters_text}
-
-MÉTRICAS GENERALES
-- Transacciones: {int(metrics["transactions"])}
-- Ventas netas: {metrics["net_sales"]:.2f}
-- Utilidad: {metrics["profit"]:.2f}
-- Ticket promedio: {metrics["average_ticket"]:.2f}
-
-CATEGORÍAS DESTACADAS
-{chr(10).join(category_lines) if category_lines else "- Sin datos"}
-
-REGIONES DESTACADAS
-{chr(10).join(region_lines) if region_lines else "- Sin datos"}
-
-PRODUCTOS DESTACADOS
-{chr(10).join(product_lines) if product_lines else "- Sin datos"}
-
-CLIENTES DESTACADOS
-{chr(10).join(customer_lines) if customer_lines else "- Sin datos"}
-
-INSTRUCCIÓN IMPORTANTE
-Responde solo con base en este contexto. Si la pregunta requiere un dato que no aparece aquí,
-indica con claridad que no se puede confirmar con el contexto disponible.
-""".strip()
-
-    return {
-        "metrics": metrics,
-        "date_min": date_min,
-        "date_max": date_max,
-        "filters_text": filters_text,
-        "category_sales": category_sales,
-        "region_profit": region_profit,
-        "product_summary": product_summary,
-        "customer_summary": customer_summary,
-        "context_text": context_text,
-    }

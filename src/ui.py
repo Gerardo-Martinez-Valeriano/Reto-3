@@ -1,13 +1,6 @@
 import streamlit as st
 
-from src.config import (
-    APP_SUBTITLE,
-    APP_TITLE,
-    DEFAULT_TOP_N,
-    MAX_TOP_N,
-    MIN_TOP_N,
-    VIEWS,
-)
+from src.config import DEFAULT_TOP_N, MAX_TOP_N, MIN_TOP_N, APP_SUBTITLE, APP_TITLE, VIEWS
 
 
 def format_currency(value: float) -> str:
@@ -126,17 +119,28 @@ def render_filters(filter_options: dict) -> dict:
         default=[]
     )
 
+    subcategories = st.sidebar.multiselect(
+        "Subcategoría",
+        options=filter_options["subcategories"],
+        default=[]
+    )
+
     payment_methods = st.sidebar.multiselect(
         "Método de pago",
         options=filter_options["payment_methods"],
         default=[]
     )
 
+    gender_labels = {
+        "M": "Masculino",
+        "F": "Femenino"
+    }
+
     genders = st.sidebar.multiselect(
         "Género",
         options=filter_options["genders"],
         default=[],
-        format_func=lambda value: {"M": "Masculino", "F": "Femenino"}.get(value, value)
+        format_func=lambda value: gender_labels.get(value, value)
     )
 
     customer_segments = st.sidebar.multiselect(
@@ -160,6 +164,7 @@ def render_filters(filter_options: dict) -> dict:
         "date_range": date_range,
         "regions": regions,
         "categories": categories,
+        "subcategories": subcategories,
         "payment_methods": payment_methods,
         "genders": genders,
         "customer_segments": customer_segments,
